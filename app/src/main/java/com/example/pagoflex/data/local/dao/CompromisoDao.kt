@@ -34,6 +34,9 @@ interface CompromisoDao {
     @Query("UPDATE compromisos SET estado = :estado WHERE id = :id")
     suspend fun updateEstado(id: Long, estado: String)
 
+    @Query("UPDATE compromisos SET estado = :estado, folioUnico = :folioUnico WHERE id = :id")
+    suspend fun updateEstadoYFolio(id: Long, estado: String, folioUnico: String?)
+
     @Query("UPDATE compromisos SET estado = :estado, motivoAnulacion = :motivo WHERE id = :id")
     suspend fun updateEstadoConMotivo(id: Long, estado: String, motivo: String?)
 

@@ -163,7 +163,6 @@ fun AppNavegacion() {
                     LaunchedEffect(Unit) { navController.navigate(Ruta.Login.ruta) { popUpTo(0) { inclusive = true } } }
                 } else {
                     InicioScreen(
-                        pagosViewModel = pagosViewModel,
                         nombreUsuario = currentUser?.nombre,
                         onVerCompromisos = { navController.navigate(Ruta.Compromisos.ruta) },
                         onVerHistorial = { navController.navigate(Ruta.Historial.ruta) },

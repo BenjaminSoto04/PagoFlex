@@ -16,6 +16,7 @@ interface CompromisoRepository {
     suspend fun insert(c: Compromiso)
     suspend fun update(c: Compromiso)
     suspend fun updateEstado(id: Long, estado: EstadoCompromiso)
+    suspend fun marcarPagado(id: Long, folioUnico: String?)
     suspend fun anular(id: Long, motivo: String? = null)
     suspend fun delete(id: Long)
 }
@@ -62,6 +63,8 @@ class CompromisoRepositoryImpl(private val db: AppDatabase) : CompromisoReposito
     override suspend fun insert(c: Compromiso) = db.compromisoDao().insert(toEntity(c))
     override suspend fun update(c: Compromiso) = db.compromisoDao().update(toEntity(c))
     override suspend fun updateEstado(id: Long, estado: EstadoCompromiso) = db.compromisoDao().updateEstado(id, estado.name)
+    override suspend fun marcarPagado(id: Long, folioUnico: String?) =
+        db.compromisoDao().updateEstadoYFolio(id, EstadoCompromiso.PAGADO.name, folioUnico)
     override suspend fun anular(id: Long, motivo: String?) =
         db.compromisoDao().updateEstadoConMotivo(id, EstadoCompromiso.ANULADO.name, motivo?.trim()?.takeIf { it.isNotEmpty() })
     override suspend fun delete(id: Long) = db.compromisoDao().deleteById(id)

@@ -17,6 +17,7 @@ import com.example.pagoflex.model.Pago
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -65,26 +66,27 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
     private val _actualizando = MutableStateFlow(false)
     val actualizando: StateFlow<Boolean> = _actualizando.asStateFlow()
 
-    companion object {
-        private val resumenCompartido = mutableMapOf<String, ResumenEjecutivo>()
-    }
-
     init {
         val userId = SessionManager.userId(application)
         viewModelScope.launch {
             _usuarioActual.value = userRepo.getById(userId)
-            val usuario = _usuarioActual.value
-            val empresaId = usuario?.empresaId
-            val clave = "${usuario?.id}_${empresaId}"
-            val resumenGuardado = resumenCompartido[clave]
-            if (resumenGuardado != null) {
-                _resumen.value = resumenGuardado
-            } else {
-                actualizarResumen(empresaId, usuario?.id)
+
+            // El resumen se deriva de los mismos Flows reactivos de Room que
+            // alimentan las listas. Cuando el usuario registra un pago, Room
+            // invalida la consulta y el panel ejecutivo se actualiza al
+            // instante, sin necesidad de pulsar "Actualizar informacion".
+            combine(repo.getAll(), pagoRepo.getAll()) { compromisos, pagos ->
+                compromisos to pagos
+            }.collect { (compromisos, pagos) ->
+                _compromisos.value = compromisos
+                _pagos.value = pagos
+                _resumen.value = calcularResumen(
+                    compromisos = compromisos,
+                    pagos = pagos,
+                    empresaId = _usuarioActual.value?.empresaId
+                )
             }
         }
-        viewModelScope.launch { repo.getAll().collect { _compromisos.value = it } }
-        viewModelScope.launch { pagoRepo.getAll().collect { _pagos.value = it } }
         viewModelScope.launch { userRepo.getAll().collect { _usuarios.value = it } }
         viewModelScope.launch { reporteRepo.getAll().collect { _reportes.value = it } }
     }
@@ -130,57 +132,17 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    /** Consulta nuevamente la base de datos local y actualiza las cuatro tarjetas del resumen de la empresa. */
-    fun actualizarResumen(empresaId: Long? = _usuarioActual.value?.empresaId, userId: Long? = _usuarioActual.value?.id) {
+    /** Vuelve a leer Room y actualiza el resumen de la empresa del ejecutivo. */
+    fun actualizarResumen(empresaId: Long? = _usuarioActual.value?.empresaId) {
         viewModelScope.launch {
             _actualizando.value = true
             _error.value = null
             try {
-                val todosCompromisos = repo.getAllSync()
-                val todosPagos = pagoRepo.getAllSync()
-
-                val compromisosEmpresa = if (empresaId == null) emptyList()
-                else todosCompromisos.filter { it.idEmpresa == empresaId }
-
-                val idsCompromisos = compromisosEmpresa.map { it.id }.toSet()
-                val pagosEmpresa = todosPagos
-                    .filter { it.idCompromiso in idsCompromisos }
-                    .distinctBy { it.id }
-
-                val pagosPorCompromiso = pagosEmpresa.groupBy { it.idCompromiso }
-
-                var totalComprometido = 0
-                var pendientes = 0
-                var vencidos = 0
-
-                for (compromiso in compromisosEmpresa) {
-                    val totalCompromiso = compromiso.monto + compromiso.recargoAplicado
-                    val pagado = pagosPorCompromiso[compromiso.id]?.sumOf { it.montoPagado } ?: 0
-                    val saldo = (totalCompromiso - pagado).coerceAtLeast(0)
-
-                    if (compromiso.estado != EstadoCompromiso.PAGADO &&
-                        compromiso.estado != EstadoCompromiso.ANULADO
-                    ) {
-                        totalComprometido += saldo
-                    }
-
-                    when (compromiso.estado) {
-                        EstadoCompromiso.PENDIENTE -> if (saldo > 0) pendientes++
-                        EstadoCompromiso.VENCIDO -> if (saldo > 0) vencidos++
-                        else -> Unit
-                    }
-                }
-
-                val totalRecaudado = pagosEmpresa.sumOf { it.montoPagado }
-
-                val resumen = ResumenEjecutivo(
-                    totalComprometido = totalComprometido,
-                    totalRecaudado = totalRecaudado,
-                    pendientes = pendientes,
-                    vencidos = vencidos
+                _resumen.value = calcularResumen(
+                    compromisos = repo.getAllSync(),
+                    pagos = pagoRepo.getAllSync(),
+                    empresaId = empresaId ?: _usuarioActual.value?.empresaId
                 )
-                _resumen.value = resumen
-                resumenCompartido["${userId}_${empresaId}"] = resumen
                 _success.value = "Datos actualizados desde la base local."
             } catch (e: Exception) {
                 _error.value = "No se pudieron actualizar los datos. Inténtalo nuevamente."
@@ -188,6 +150,55 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
                 _actualizando.value = false
             }
         }
+    }
+
+    /**
+     * Calcula las tarjetas del panel ejecutivo a partir de una foto de Room.
+     * Los compromisos PAGADO y ANULADO no suman al monto comprometido y los
+     * contadores solo consideran compromisos activos con saldo pendiente.
+     */
+    private fun calcularResumen(
+        compromisos: List<Compromiso>,
+        pagos: List<Pago>,
+        empresaId: Long?
+    ): ResumenEjecutivo {
+        if (empresaId == null) return ResumenEjecutivo()
+
+        val compromisosEmpresa = compromisos.filter { it.idEmpresa == empresaId }
+        val idsCompromisos = compromisosEmpresa.map { it.id }.toSet()
+        val pagosEmpresa = pagos
+            .filter { it.idCompromiso in idsCompromisos }
+            .distinctBy { it.id }
+        val pagosPorCompromiso = pagosEmpresa.groupBy { it.idCompromiso }
+
+        var totalComprometido = 0
+        var pendientes = 0
+        var vencidos = 0
+
+        for (compromiso in compromisosEmpresa) {
+            val totalCompromiso = compromiso.monto + compromiso.recargoAplicado
+            val pagado = pagosPorCompromiso[compromiso.id]?.sumOf { it.montoPagado } ?: 0
+            val saldo = (totalCompromiso - pagado).coerceAtLeast(0)
+
+            if (compromiso.estado != EstadoCompromiso.PAGADO &&
+                compromiso.estado != EstadoCompromiso.ANULADO
+            ) {
+                totalComprometido += saldo
+            }
+
+            when (compromiso.estado) {
+                EstadoCompromiso.PENDIENTE -> if (saldo > 0) pendientes++
+                EstadoCompromiso.VENCIDO -> if (saldo > 0) vencidos++
+                else -> Unit
+            }
+        }
+
+        return ResumenEjecutivo(
+            totalComprometido = totalComprometido,
+            totalRecaudado = pagosEmpresa.sumOf { it.montoPagado },
+            pendientes = pendientes,
+            vencidos = vencidos
+        )
     }
 
     /** Compatibilidad con llamadas existentes. */

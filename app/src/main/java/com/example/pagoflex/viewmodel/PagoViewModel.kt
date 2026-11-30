@@ -250,15 +250,10 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
         pagoRepo.insert(nuevoPago)
 
         // La cuota pagada queda siempre en PAGADO para que aparezca en el
-        // filtro "Pagados". Si el compromiso tiene mas cuotas, se registra la
-        // siguiente como una fila PENDIENTE independiente; asi el panel
-        // ejecutivo sigue contando el saldo real por cobrar.
-        compromisoRepo.update(
-            compromiso.copy(
-                estado = EstadoCompromiso.PAGADO,
-                folioUnico = folioUnicoCompromiso
-            )
-        )
+        // filtro "Pagados". La actualizacion se hace directo en Room y se
+        // espera antes de continuar, de modo que el Flow reactivo de los
+        // ViewModels (usuario y ejecutivo) refleje el cambio de inmediato.
+        compromisoRepo.marcarPagado(compromiso.id, folioUnicoCompromiso)
 
         if (tieneSiguienteCuota) {
             val fechaSiguiente = calcularSiguienteVencimiento(
