@@ -28,7 +28,7 @@ import com.example.pagoflex.ui.styles.BotonPrimario
 import com.example.pagoflex.ui.styles.EstiloCampo
 import com.example.pagoflex.viewmodel.AccountViewModel
 import com.example.pagoflex.viewmodel.AuthViewModel
-
+import kotlinx.coroutines.delay
 @Composable
 fun RecuperarPasswordScreen(
     accountViewModel: AccountViewModel = viewModel(),
@@ -53,6 +53,8 @@ fun RecuperarPasswordScreen(
     }
 
     LaunchedEffect(email) {
+        // Espera a que el usuario deje de escribir para no consultar al servidor en cada letra.
+        delay(600)
         authViewModel.actualizarPreguntasParaUsuario(email)
     }
 

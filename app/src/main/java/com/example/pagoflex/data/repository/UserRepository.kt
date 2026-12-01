@@ -1,9 +1,25 @@
 package com.example.pagoflex.data.repository
 
-import com.example.pagoflex.data.local.AppDatabase
 import com.example.pagoflex.data.local.entity.PreguntasSeguridad
 import com.example.pagoflex.data.local.entity.UserEntity
+import com.example.pagoflex.data.remote.RetrofitClient
+import com.example.pagoflex.data.remote.api.EmpresaApi
+import com.example.pagoflex.data.remote.api.UsuarioApi
+import com.example.pagoflex.data.remote.dto.ActivoRequest
+import com.example.pagoflex.data.remote.dto.CambioContrasenaRequest
+import com.example.pagoflex.data.remote.dto.LoginRequest
+import com.example.pagoflex.data.remote.dto.PerfilRequest
+import com.example.pagoflex.data.remote.dto.ResetContrasenaRequest
+import com.example.pagoflex.data.remote.dto.RolRequest
+import com.example.pagoflex.data.remote.dto.UsuarioRegistroRequest
+import com.example.pagoflex.data.remote.dto.aEntidad
+import com.example.pagoflex.data.remote.exigirExito
+import com.example.pagoflex.data.remote.traducirError
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.onStart
+import com.example.pagoflex.data.remote.dto.VerificarRespuestaRequest
 
 interface UserRepository {
     companion object {
@@ -25,16 +41,61 @@ interface UserRepository {
     suspend fun getById(id: Long): UserEntity?
     suspend fun getByEmail(email: String): UserEntity?
     fun getAll(): Flow<List<UserEntity>>
-    suspend fun updateProfile(user: UserEntity)
+    suspend fun updateProfile(user: UserEntity): Result<Unit>
     suspend fun updateRol(id: Long, rol: String): Result<Unit>
     suspend fun updateRolConEmpresa(id: Long, empresaId: Long): Result<Unit>
-    suspend fun updateFoto(id: Long, fotoUri: String?)
+    suspend fun updateFoto(id: Long, fotoUri: String?): Result<Unit>
     suspend fun updateActivo(id: Long, activo: Boolean): Result<Unit>
     suspend fun changePassword(id: Long, oldPassword: String, newPassword: String): Result<Unit>
+
+    /** Devuelve la pregunta de seguridad del correo indicado. */
+    suspend fun obtenerPregunta(email: String): Result<String>
+
+    /** Verifica en el servidor la respuesta de seguridad (correo o codigo de usuario). */
+    suspend fun verificarRespuestaSeguridad(identificador: String, respuesta: String): Result<UserEntity>
+
+    /** Restablece la clave validando la respuesta de seguridad en el servidor. */
+    suspend fun resetPassword(email: String, respuestaSeguridad: String, newPassword: String): Result<Unit>
+
+    @Deprecated("El servidor exige la respuesta de seguridad; usa la sobrecarga con respuesta.")
     suspend fun resetPassword(email: String, newPassword: String): Result<Unit>
 }
 
-class UserRepositoryImpl(private val db: AppDatabase) : UserRepository {
+/** Lista compartida entre instancias para que getAll() se actualice tras cada cambio. */
+private object UsuariosCache {
+    val lista = MutableStateFlow<List<UserEntity>>(emptyList())
+}
+
+class UserRepositoryImpl(
+    private val api: UsuarioApi = RetrofitClient.usuarios,
+    private val empresaApi: EmpresaApi = RetrofitClient.empresas
+) : UserRepository {
+
+    private suspend fun <T> llamar(
+        sobrescribir: Map<Int, String> = emptyMap(),
+        bloque: suspend () -> T
+    ): Result<T> = try {
+        Result.success(bloque())
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Result.failure(traducirError(e, sobrescribir))
+    }
+
+    private suspend fun refrescarLista() {
+        try {
+            UsuariosCache.lista.value = api.listar().map { it.aEntidad() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Se conserva la ultima lista conocida.
+        }
+    }
+
+    private suspend fun refrescarSiHayObservadores() {
+        if (UsuariosCache.lista.subscriptionCount.value > 0) refrescarLista()
+    }
+
     override suspend fun register(
         nombre: String,
         email: String,
@@ -44,153 +105,137 @@ class UserRepositoryImpl(private val db: AppDatabase) : UserRepository {
         empresa: String?,
         preguntaSeguridad: String,
         respuestaSeguridad: String
-    ): Result<Long> {
-        AppDatabase.awaitSeed()
-        val correoNormalizado = email.trim().lowercase()
-        val existing = db.userDao().getByEmail(correoNormalizado)
-        if (existing != null) return Result.failure(IllegalArgumentException("El correo ya está registrado"))
-        val salt = com.example.pagoflex.security.PasswordHasher.generateSalt()
-        val hash = com.example.pagoflex.security.PasswordHasher.hash(password, salt)
-        // El registro publico siempre crea usuarios. Los roles ejecutivo/agente
-        // solo se asignan desde la gestion de roles del agente.
-        val rolAsignado = "USUARIO"
-        val agentePorDefecto = db.userDao().getDefaultByRol("AGENTE")?.id
-        val id = db.userDao().insert(
-            UserEntity(
+    ): Result<Long> = llamar(mapOf(409 to "El correo ya está registrado")) {
+        // El registro publico siempre crea usuarios; el servidor fuerza el rol USUARIO.
+        val creado = api.registrar(
+            UsuarioRegistroRequest(
                 nombre = nombre.trim(),
-                email = correoNormalizado,
-                passwordHash = hash,
-                salt = salt,
-                rol = rolAsignado,
-                telefono = telefono ?: "+56 9 00000000",
-                rut = null,
+                email = email.trim().lowercase(),
+                password = password,
+                telefono = telefono,
                 comuna = "Santiago",
-                fechaIncorporacion = "01-01-2024",
                 empresa = empresa,
-                agenteAsignadoId = agentePorDefecto,
                 preguntaSeguridad = preguntaSeguridad.trim(),
-                respuestaSeguridad = PreguntasSeguridad.normalizarRespuesta(respuestaSeguridad)
+                respuestaSeguridad = respuestaSeguridad
             )
         )
-        return Result.success(id)
+        refrescarSiHayObservadores()
+        creado.id
     }
 
-    override suspend fun login(email: String, password: String): Result<UserEntity> {
-        AppDatabase.awaitSeed()
-        val user = db.userDao().getByEmail(email.trim().lowercase())
-            ?: return Result.failure(IllegalArgumentException("Usuario no encontrado"))
-        if (!user.activo) {
-            return Result.failure(IllegalStateException(UserRepository.MENSAJE_CUENTA_DESHABILITADA))
+    override suspend fun login(email: String, password: String): Result<UserEntity> =
+        llamar(mapOf(404 to "Usuario no encontrado")) {
+            api.login(LoginRequest(email.trim(), password)).aEntidad()
         }
-        if (!com.example.pagoflex.security.PasswordHasher.verify(password, user.salt, user.passwordHash)) {
-            return Result.failure(IllegalArgumentException("Contraseña incorrecta"))
+
+    // Devuelven null si el usuario no existe o no hay conexion.
+    override suspend fun getById(id: Long): UserEntity? =
+        try {
+            api.obtener(id).aEntidad()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
         }
-        return Result.success(user)
+
+    override suspend fun getByEmail(email: String): UserEntity? =
+        try {
+            api.obtenerPorCorreo(email.trim().lowercase()).aEntidad()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
+    override fun getAll(): Flow<List<UserEntity>> =
+        UsuariosCache.lista.onStart { refrescarLista() }
+
+    override suspend fun updateProfile(user: UserEntity): Result<Unit> = llamar {
+        api.actualizarPerfil(
+            user.id,
+            PerfilRequest(
+                nombre = user.nombre,
+                email = user.email,
+                telefono = user.telefono,
+                comuna = user.comuna,
+                avisosDias = user.avisosDias,
+                avisosActivos = user.avisosActivos,
+                preguntaSeguridad = user.preguntaSeguridad.takeIf { it.isNotBlank() },
+                respuestaSeguridad = user.respuestaSeguridad.takeIf { it.isNotBlank() },
+                fotoUri = user.fotoUri
+            )
+        )
+        refrescarSiHayObservadores()
     }
 
-    override suspend fun getById(id: Long): UserEntity? {
-        AppDatabase.awaitSeed()
-        return db.userDao().getById(id)
-    }
-
-    override suspend fun getByEmail(email: String): UserEntity? = db.userDao().getByEmail(email.trim())
-
-    override fun getAll(): Flow<List<UserEntity>> = db.userDao().getAll()
-
-    override suspend fun updateProfile(user: UserEntity) = db.userDao().update(user)
-
-    /**
-     * Cambia el rol de un usuario y completa los datos minimos que cada rol
-     * necesita para que sus pantallas funcionen al iniciar sesion.
-     */
-    override suspend fun updateRol(id: Long, rol: String): Result<Unit> {
-        val user = db.userDao().getById(id)
-            ?: return Result.failure(IllegalArgumentException("Usuario no encontrado"))
+    override suspend fun updateRol(id: Long, rol: String): Result<Unit> = llamar {
         val nuevoRol = rol.trim().uppercase()
-        if (nuevoRol !in setOf("USUARIO", "EJECUTIVO", "AGENTE")) {
-            return Result.failure(IllegalArgumentException("Rol invalido"))
+        require(nuevoRol in setOf("USUARIO", "EJECUTIVO", "AGENTE")) { "Rol invalido" }
+
+        val body = if (nuevoRol == "EJECUTIVO") {
+            // Igual que Room: conserva la empresa actual o usa la primera disponible.
+            val actual = api.obtener(id)
+            val empresa = actual.empresaId?.let { runCatching { empresaApi.obtener(it) }.getOrNull() }
+                ?: empresaApi.listar().minByOrNull { it.id }
+                ?: throw IllegalArgumentException("No hay empresas disponibles")
+            RolRequest(nuevoRol, empresa.id, empresa.nombreFantasia)
+        } else {
+            RolRequest(nuevoRol)
         }
-
-        val actualizado = when (nuevoRol) {
-            "EJECUTIVO" -> {
-                val empresa = user.empresaId?.let { db.empresaDao().getById(it) }
-                    ?: db.empresaDao().getFirst()
-                user.copy(
-                    rol = nuevoRol,
-                    empresaId = empresa?.id ?: user.empresaId,
-                    empresa = empresa?.nombreFantasia ?: user.empresa,
-                    area = user.area?.takeIf { it.isNotBlank() } ?: "Cobranza",
-                    cargo = user.cargo?.takeIf { it.isNotBlank() } ?: "Ejecutivo"
-                )
-            }
-
-            "AGENTE" -> user.copy(
-                rol = nuevoRol,
-                empresaId = null,
-                empresa = null,
-                area = user.area?.takeIf { it.isNotBlank() } ?: "Soporte",
-                cargo = user.cargo?.takeIf { it.isNotBlank() } ?: "Agente de soporte",
-                agenteAsignadoId = null
-            )
-
-            else -> {
-                val agente = user.agenteAsignadoId
-                    ?: db.userDao().getDefaultByRol("AGENTE")?.id
-                user.copy(rol = nuevoRol, agenteAsignadoId = agente)
-            }
-        }
-        db.userDao().update(actualizado)
-        return Result.success(Unit)
+        api.cambiarRol(id, body)
+        refrescarSiHayObservadores()
     }
 
-    /**
-     * Asigna el rol EJECUTIVO junto con la empresa elegida desde la gestion de
-     * usuarios. Guarda el id y el nombre de fantasia en la misma fila de Room
-     * para que el panel ejecutivo encuentre sus compromisos al iniciar sesion.
-     */
-    override suspend fun updateRolConEmpresa(id: Long, empresaId: Long): Result<Unit> {
-        val user = db.userDao().getById(id)
-            ?: return Result.failure(IllegalArgumentException("Usuario no encontrado"))
-        val empresa = db.empresaDao().getById(empresaId)
-            ?: return Result.failure(IllegalArgumentException("Empresa no encontrada"))
+    override suspend fun updateRolConEmpresa(id: Long, empresaId: Long): Result<Unit> =
+        llamar(mapOf(404 to "Empresa no encontrada")) {
+            val empresa = empresaApi.obtener(empresaId)
+            api.cambiarRol(id, RolRequest("EJECUTIVO", empresa.id, empresa.nombreFantasia))
+            refrescarSiHayObservadores()
+        }
 
-        val actualizado = user.copy(
-            rol = "EJECUTIVO",
-            empresaId = empresa.id,
-            empresa = empresa.nombreFantasia,
-            area = user.area?.takeIf { it.isNotBlank() } ?: "Cobranza",
-            cargo = user.cargo?.takeIf { it.isNotBlank() } ?: "Ejecutivo"
+    override suspend fun updateFoto(id: Long, fotoUri: String?): Result<Unit> = llamar {
+        // El servidor ignora null, asi que "" se usa para quitar la foto.
+        api.actualizarPerfil(id, PerfilRequest(fotoUri = fotoUri ?: ""))
+        refrescarSiHayObservadores()
+    }
+
+    override suspend fun updateActivo(id: Long, activo: Boolean): Result<Unit> =
+        llamar(mapOf(404 to "Usuario no encontrado")) {
+            api.cambiarActivo(id, ActivoRequest(activo))
+            refrescarSiHayObservadores()
+        }
+
+    override suspend fun changePassword(id: Long, oldPassword: String, newPassword: String): Result<Unit> =
+        llamar(mapOf(404 to "Usuario no encontrado")) {
+            api.cambiarContrasena(id, CambioContrasenaRequest(oldPassword, newPassword)).exigirExito()
+        }
+
+    override suspend fun obtenerPregunta(email: String): Result<String> =
+        llamar(mapOf(404 to "Correo no registrado")) {
+            api.pregunta(email.trim().lowercase()).pregunta
+        }
+
+    override suspend fun verificarRespuestaSeguridad(
+        identificador: String,
+        respuesta: String
+    ): Result<UserEntity> = llamar(mapOf(404 to "Correo no registrado")) {
+        api.verificarRespuesta(VerificarRespuestaRequest(identificador.trim(), respuesta)).aEntidad()
+    }
+
+
+    override suspend fun resetPassword(
+        email: String,
+        respuestaSeguridad: String,
+        newPassword: String
+    ): Result<Unit> = llamar(mapOf(404 to "Correo no registrado")) {
+        api.resetContrasena(
+            ResetContrasenaRequest(email.trim().lowercase(), respuestaSeguridad, newPassword)
+        ).exigirExito()
+    }
+
+    @Deprecated("El servidor exige la respuesta de seguridad; usa la sobrecarga con respuesta.")
+    override suspend fun resetPassword(email: String, newPassword: String): Result<Unit> =
+        Result.failure(
+            IllegalStateException("Debes responder tu pregunta de seguridad para restablecer la contraseña")
         )
-        db.userDao().update(actualizado)
-        return Result.success(Unit)
-    }
-
-    override suspend fun updateFoto(id: Long, fotoUri: String?) = db.userDao().updateFoto(id, fotoUri)
-
-    override suspend fun updateActivo(id: Long, activo: Boolean): Result<Unit> {
-        val user = db.userDao().getById(id)
-            ?: return Result.failure(IllegalArgumentException("Usuario no encontrado"))
-        db.userDao().updateActivo(user.id, activo)
-        return Result.success(Unit)
-    }
-
-    override suspend fun changePassword(id: Long, oldPassword: String, newPassword: String): Result<Unit> {
-        val user = db.userDao().getById(id) ?: return Result.failure(IllegalArgumentException("Usuario no encontrado"))
-        if (!com.example.pagoflex.security.PasswordHasher.verify(oldPassword, user.salt, user.passwordHash)) {
-            return Result.failure(IllegalArgumentException("Contraseña actual incorrecta"))
-        }
-        val salt = com.example.pagoflex.security.PasswordHasher.generateSalt()
-        val hash = com.example.pagoflex.security.PasswordHasher.hash(newPassword, salt)
-        db.userDao().updatePassword(id, hash, salt)
-        return Result.success(Unit)
-    }
-
-    override suspend fun resetPassword(email: String, newPassword: String): Result<Unit> {
-        val user = db.userDao().getByEmail(email.trim())
-            ?: return Result.failure(IllegalArgumentException("Correo no registrado"))
-        val salt = com.example.pagoflex.security.PasswordHasher.generateSalt()
-        val hash = com.example.pagoflex.security.PasswordHasher.hash(newPassword, salt)
-        db.userDao().updatePassword(user.id, hash, salt)
-        return Result.success(Unit)
-    }
 }

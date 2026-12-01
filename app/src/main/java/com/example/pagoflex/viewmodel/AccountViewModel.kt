@@ -54,20 +54,34 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 _errorEmail.value = "El correo ya está registrado"
                 return@launch
             }
-            runCatching {
-                repo.updateProfile(
-                    user.copy(
-                        nombre = nombre.trim(),
-                        telefono = telefono?.trim()?.takeIf { it.isNotBlank() },
-                        email = correoNormalizado,
-                        empresa = empresa
-                    )
+            repo.updateProfile(
+                user.copy(
+                    nombre = nombre.trim(),
+                    telefono = telefono?.trim()?.takeIf { it.isNotBlank() },
+                    email = correoNormalizado,
+                    empresa = empresa
                 )
-            }.onSuccess {
+            ).onSuccess {
                 _message.value = "Perfil actualizado"
-            }.onFailure {
-                _error.value = "No pudimos guardar los cambios. Inténtalo nuevamente."
+            }.onFailure { e ->
+                asignarErrorDelServidor(e.message.orEmpty())
             }
+        }
+    }
+
+    /** Lleva el mensaje del servidor al campo que corresponde; si no hay campo, al error general. */
+    private fun asignarErrorDelServidor(mensaje: String) {
+        when {
+            mensaje.contains("registrado", ignoreCase = true) ->
+                _errorEmail.value = "El correo ya está registrado"
+            mensaje.contains("correo", ignoreCase = true) ->
+                _errorEmail.value = mensaje
+            mensaje.contains("teléfono", ignoreCase = true) ->
+                _errorTelefono.value = mensaje
+            mensaje.contains("nombre", ignoreCase = true) ->
+                _errorNombre.value = mensaje
+            else ->
+                _error.value = mensaje.ifBlank { "No pudimos guardar los cambios. Inténtalo nuevamente." }
         }
     }
 
@@ -90,36 +104,13 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
                 _message.value = "Contraseña actualizada correctamente"
             }.onFailure { e ->
                 val mensaje = e.message.orEmpty()
-                if (mensaje.contains("contraseña", ignoreCase = true) ||
-                    mensaje.contains("usuario", ignoreCase = true)
-                ) {
-                    _errorOld.value = "La contraseña actual es incorrecta"
-                } else {
-                    _error.value = mensaje.ifBlank { "No pudimos cambiar la contraseña. Inténtalo nuevamente." }
-                }
-            }
-        }
-    }
-
-    fun recoverPassword(email: String, newPass: String, confirm: String) {
-        _errorEmail.value = Validaciones.correo(email)
-        _errorNew.value = Validaciones.contrasena(newPass)
-        _errorConfirm.value = Validaciones.confirmacion(newPass, confirm)
-        _error.value = null
-        _message.value = null
-
-        val hayErrores = listOf(_errorEmail.value, _errorNew.value, _errorConfirm.value).any { it != null }
-        if (hayErrores) return
-
-        viewModelScope.launch {
-            repo.resetPassword(email.trim(), newPass).onSuccess {
-                _message.value = "Contraseña restablecida correctamente"
-            }.onFailure { e ->
-                val mensaje = e.message.orEmpty()
-                if (mensaje.contains("correo", ignoreCase = true)) {
-                    _errorEmail.value = "No existe una cuenta registrada con este correo"
-                } else {
-                    _error.value = mensaje.ifBlank { "No pudimos restablecer la contraseña. Inténtalo nuevamente." }
+                when {
+                    mensaje.contains("actual", ignoreCase = true) ->
+                        _errorOld.value = "La contraseña actual es incorrecta"
+                    mensaje.contains("inválida", ignoreCase = true) ->
+                        _errorNew.value = mensaje
+                    else ->
+                        _error.value = mensaje.ifBlank { "No pudimos cambiar la contraseña. Inténtalo nuevamente." }
                 }
             }
         }
@@ -128,7 +119,10 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     fun updateFoto(userId: Long, fotoUri: String?) {
         viewModelScope.launch {
             repo.updateFoto(userId, fotoUri)
-            _message.value = "Foto actualizada"
+                .onSuccess { _message.value = "Foto actualizada" }
+                .onFailure { e ->
+                    _error.value = e.message ?: "No pudimos actualizar la foto. Inténtalo nuevamente."
+                }
         }
     }
 
