@@ -63,9 +63,12 @@ fun BandejaAgenteScreen(
     var errorRespuesta by remember { mutableStateOf<String?>(null) }
 
     val estaFinalizada = conversacionActual?.estado.equals("FINALIZADO", ignoreCase = true)
+    val errorChat by vm.error.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) { vm.initAgente() }
-
+    LaunchedEffect(Unit) {
+        vm.limpiarError()
+        vm.initAgente()
+    }
     Column(
         Modifier
             .fillMaxSize()
@@ -88,7 +91,13 @@ fun BandejaAgenteScreen(
             )
             BotonTexto(text = "Mi perfil", onClick = { onVerPerfil() })
         }
-
+        errorChat?.let { mensajeError ->
+            Text(
+                text = mensajeError,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
         if (convId == null) {
             LazyColumn(
                 modifier = Modifier.weight(1f),

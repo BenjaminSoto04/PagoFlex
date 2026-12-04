@@ -31,7 +31,12 @@ class ReportarProblemaViewModel(application: Application) : AndroidViewModel(app
     private val _enviado = MutableStateFlow(false)
     val enviado: StateFlow<Boolean> = _enviado.asStateFlow()
 
+    private val _enviando = MutableStateFlow(false)
+    val enviando: StateFlow<Boolean> = _enviando.asStateFlow()
+
     fun validarYEnviar(tipo: String, compromiso: String, descripcion: String, userId: Long) {
+        if (_enviando.value) return
+
         _errorTipo.value = if (tipo.isBlank()) "Selecciona el tipo de problema" else null
         _errorCompromiso.value = if (compromiso.isBlank()) "Selecciona el compromiso relacionado" else null
         _errorDescripcion.value = Validaciones.descripcion(descripcion)
@@ -46,20 +51,23 @@ class ReportarProblemaViewModel(application: Application) : AndroidViewModel(app
         }
 
         viewModelScope.launch {
-            try {
-                repo.insert(
-                    Reporte(
-                        tipo = tipo,
-                        compromiso = compromiso,
-                        descripcion = descripcion.trim(),
-                        fecha = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm")),
-                        idUsuario = userId
-                    )
+            _enviando.value = true
+            // El servidor agrega la descripcion como primer mensaje del hilo.
+            repo.insert(
+                Reporte(
+                    tipo = tipo,
+                    compromiso = compromiso,
+                    descripcion = descripcion.trim(),
+                    fecha = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm")),
+                    idUsuario = userId
                 )
+            ).onSuccess {
                 _enviado.value = true
-            } catch (e: Exception) {
-                _errorGeneral.value = "No pudimos enviar el reporte. Inténtalo nuevamente."
+            }.onFailure { e ->
+                _errorGeneral.value = e.message
+                    ?: "No pudimos enviar el reporte. Inténtalo nuevamente."
             }
+            _enviando.value = false
         }
     }
 

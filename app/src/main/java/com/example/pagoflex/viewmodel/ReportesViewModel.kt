@@ -38,6 +38,10 @@ class ReportesViewModel(application: Application) : AndroidViewModel(application
     private val _mensajes = MutableStateFlow<List<ReporteMensaje>>(emptyList())
     val mensajes: StateFlow<List<ReporteMensaje>> = _mensajes.asStateFlow()
 
+    /** Error de la ultima operacion (enviar mensaje, cambiar estado), para mostrarlo en pantalla. */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
     private var detalleJob: Job? = null
     private var mensajesJob: Job? = null
 
@@ -51,6 +55,8 @@ class ReportesViewModel(application: Application) : AndroidViewModel(application
             }
         }
     }
+
+    fun limpiarError() { _error.value = null }
 
     fun abrirReporte(id: Long) {
         detalleJob?.cancel()
@@ -73,22 +79,33 @@ class ReportesViewModel(application: Application) : AndroidViewModel(application
     fun enviarMensaje(remitenteId: Long, rol: String, texto: String) {
         val id = _reporteActual.value?.id ?: return
         if (texto.isBlank()) return
+        _error.value = null
         viewModelScope.launch {
-            val actual = repo.getById(id) ?: return@launch
+            val actual = repo.getById(id)
+            if (actual == null) {
+                _error.value = "No pudimos verificar el reporte. Revisa tu conexión e inténtalo nuevamente."
+                return@launch
+            }
             if (actual.estado.equals("FINALIZADO", ignoreCase = true)) return@launch
+
             repo.enviarMensaje(
                 idReporte = id,
                 idRemitente = remitenteId,
                 rolRemitente = rol,
                 contenido = texto.trim(),
                 fechaHora = LocalDateTime.now().format(formatoFechaHora)
-            )
+            ).onFailure {
+                _error.value = it.message ?: "No pudimos enviar el mensaje. Inténtalo nuevamente."
+            }
         }
     }
 
     fun cambiarEstado(id: Long, estado: String) {
+        _error.value = null
         viewModelScope.launch {
-            repo.actualizarEstado(id, estado)
+            repo.actualizarEstado(id, estado).onFailure {
+                _error.value = it.message ?: "No pudimos actualizar el estado del reporte."
+            }
         }
     }
 }

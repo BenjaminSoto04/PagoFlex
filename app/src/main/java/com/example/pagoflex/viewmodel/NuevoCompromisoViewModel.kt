@@ -141,37 +141,40 @@ class NuevoCompromisoViewModel(application: Application) : AndroidViewModel(appl
         if (hayErrores || empresa == null || cuotas == null || montoPorCuota <= 0) return
 
         val concepto = if (detalle.isBlank()) tipo else "$tipo · ${detalle.trim()}"
+        if (concepto.length > 120) {
+            _errorGeneral.value = "El tipo y la descripción juntos no pueden superar 120 caracteres."
+            return
+        }
         val fechaVencimiento = CalendarioCompromisos.formatear(
             CalendarioCompromisos.primerVencimiento(modoMonto)
         )
 
         viewModelScope.launch {
             _guardando.value = true
-            try {
-                val id = compromisoRepo.nextId()
-                compromisoRepo.insert(
-                    Compromiso(
-                        id = id,
-                        folio = FolioGenerator.generar("CP"),
-                        idUsuario = userId,
-                        idEmpresa = empresa.id,
-                        empresa = empresa.nombreFantasia,
-                        concepto = concepto,
-                        numeroCuota = 1,
-                        totalCuotas = cuotas,
-                        monto = montoPorCuota,
-                        fechaVencimiento = fechaVencimiento,
-                        estado = EstadoCompromiso.PENDIENTE,
-                        recargoAplicado = 0,
-                        folioUnico = FolioGenerator.generar()
-                    )
+            // El servidor asigna ID y folio (CP-AAAA-NNNN) y deja el estado en PENDIENTE.
+            compromisoRepo.insert(
+                Compromiso(
+                    id = 0L,
+                    folio = "",
+                    idUsuario = userId,
+                    idEmpresa = empresa.id,
+                    empresa = empresa.nombreFantasia,
+                    concepto = concepto,
+                    numeroCuota = 1,
+                    totalCuotas = cuotas,
+                    monto = montoPorCuota,
+                    fechaVencimiento = fechaVencimiento,
+                    estado = EstadoCompromiso.PENDIENTE,
+                    recargoAplicado = 0,
+                    folioUnico = null
                 )
+            ).onSuccess {
                 _guardado.value = true
-            } catch (e: Exception) {
-                _errorGeneral.value = "No pudimos guardar el compromiso. Inténtalo nuevamente."
-            } finally {
-                _guardando.value = false
+            }.onFailure { e ->
+                _errorGeneral.value = e.message
+                    ?: "No pudimos guardar el compromiso. Inténtalo nuevamente."
             }
+            _guardando.value = false
         }
     }
 

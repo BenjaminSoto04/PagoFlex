@@ -173,10 +173,6 @@ fun ComprobanteScreen(
                 )
 
                 Text(
-                    text = "Folio único del compromiso: ${compromiso.folioUnico ?: "No asignado"}"
-                )
-
-                Text(
                     text = "Cuota pagada: $cuota"
                 )
 

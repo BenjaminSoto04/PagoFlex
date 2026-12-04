@@ -109,7 +109,8 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
         if (err != null) { _error.value = err; return }
         viewModelScope.launch {
             repo.insert(c)
-            _success.value = "Compromiso creado"
+                .onSuccess { _success.value = "Compromiso creado" }
+                .onFailure { _error.value = it.message ?: "No pudimos crear el compromiso." }
         }
     }
 
@@ -118,7 +119,8 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
         if (err != null) { _error.value = err; return }
         viewModelScope.launch {
             repo.update(c)
-            _success.value = "Compromiso modificado"
+                .onSuccess { _success.value = "Compromiso modificado" }
+                .onFailure { _error.value = it.message ?: "No pudimos modificar el compromiso." }
         }
     }
 
@@ -126,9 +128,9 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
         if (motivo.isBlank()) { _error.value = "Indica el motivo de la anulación"; return }
         _error.value = null
         viewModelScope.launch {
-            runCatching { repo.anular(id, motivo) }
+            repo.anular(id, motivo)
                 .onSuccess { _success.value = "Compromiso anulado" }
-                .onFailure { _error.value = "No pudimos anular el compromiso. Inténtalo nuevamente." }
+                .onFailure { _error.value = it.message ?: "No pudimos anular el compromiso. Inténtalo nuevamente." }
         }
     }
 
@@ -143,7 +145,7 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
                     pagos = pagoRepo.getAllSync(),
                     empresaId = empresaId ?: _usuarioActual.value?.empresaId
                 )
-                _success.value = "Datos actualizados desde la base local."
+                _success.value = "Datos actualizados desde el servidor."
             } catch (e: Exception) {
                 _error.value = "No se pudieron actualizar los datos. Inténtalo nuevamente."
             } finally {

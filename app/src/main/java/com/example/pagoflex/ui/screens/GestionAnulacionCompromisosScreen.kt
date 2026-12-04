@@ -317,7 +317,7 @@ fun GestionAnulacionCompromisosScreen(
                     Spacer(modifier = Modifier.height(8.dp))
 
                     Text(
-                        text = "Información obtenida de la base de datos local de PagoFlex.",
+                        text = "Información obtenida del servidor de PagoFlex.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )

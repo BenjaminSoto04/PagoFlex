@@ -55,12 +55,14 @@ fun AsistenteVirtualScreen(onVolver: () -> Unit = {}) {
     val userId = SessionManager.userId(context)
     val mensajes by vm.mensajes.collectAsStateWithLifecycle()
     val conversacionActual by vm.conversacionActual.collectAsStateWithLifecycle()
+    val errorChat by vm.error.collectAsStateWithLifecycle()
     var texto by remember { mutableStateOf("") }
     var errorConsulta by remember { mutableStateOf<String?>(null) }
 
     val estaFinalizada = conversacionActual?.estado.equals("FINALIZADO", ignoreCase = true)
 
     LaunchedEffect(userId) {
+        vm.limpiarError()
         if (userId > 0) vm.initUsuario(userId)
     }
 
@@ -197,12 +199,20 @@ fun AsistenteVirtualScreen(onVolver: () -> Unit = {}) {
                     )
                 }
             }
-
+            errorChat?.let { mensajeError ->
+                Text(
+                    text = mensajeError,
+                    color = MaterialTheme.colorScheme.error,
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(12.dp),
                 verticalAlignment = Alignment.Top
+
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     EstiloCampo.CampoTexto(
@@ -210,6 +220,7 @@ fun AsistenteVirtualScreen(onVolver: () -> Unit = {}) {
                         onValueChange = {
                             texto = it
                             errorConsulta = null
+                            vm.limpiarError()
                         },
                         label = "Mensaje",
                         placeholder = {

@@ -51,11 +51,15 @@ fun DetalleReporteUsuarioScreen(
     val userId = SessionManager.userId(LocalContext.current)
     val reporte by vm.reporteActual.collectAsStateWithLifecycle()
     val mensajes by vm.mensajes.collectAsStateWithLifecycle()
+    val errorReporte by vm.error.collectAsStateWithLifecycle()
 
     var texto by remember { mutableStateOf("") }
     var errorEnvio by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(reporteId) { vm.abrirReporte(reporteId) }
+    LaunchedEffect(reporteId) {
+        vm.limpiarError()
+        vm.abrirReporte(reporteId)
+    }
 
     val actual = reporte
     val estaFinalizado = actual?.estado.equals("FINALIZADO", ignoreCase = true)
@@ -111,7 +115,13 @@ fun DetalleReporteUsuarioScreen(
             Spacer(Modifier.width(8.dp))
             EstadoReporteBadge(estado = actual?.estado ?: "PENDIENTE")
         }
-
+        errorReporte?.let { mensajeError ->
+            Text(
+                text = mensajeError,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
         HorizontalDivider()
 
         if (actual == null) {

@@ -202,10 +202,6 @@ fun DetalleCompromisoScreen(
                 )
 
                 Text(
-                    text = "Folio único: ${compromiso.folioUnico ?: "Generando..."}"
-                )
-
-                Text(
                     text = "Cuota: $cuota"
                 )
 

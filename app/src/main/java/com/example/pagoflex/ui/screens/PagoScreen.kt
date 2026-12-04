@@ -57,6 +57,10 @@ fun PagoScreen(
         mutableStateOf(false)
     }
 
+    // Pago en curso. No es "saveable" a proposito: si la pantalla se recrea a mitad
+    // del pago, el estado real del compromiso decide que se muestra.
+    var pagando by remember { mutableStateOf(false) }
+
     // Formatear montos
     val formatoPesos = NumberFormat.getNumberInstance(
         Locale.forLanguageTag("es-CL")
@@ -101,69 +105,91 @@ fun PagoScreen(
             // cuotas pendientes por pagar.
             val mostrarExito = pagoExitoso || yaEstaPagado
 
+            // El pago se registro pero el comprobante aun no llega desde el servidor.
+            val cargandoComprobante = pagoExitoso && comprobante == null
+
             // Comprobar si puede realizarse un nuevo pago
             val mensajeValidacion =
                 pagosViewModel.validarPago(compromiso)
 
-            if (comprobante != null && mostrarExito) {
+            if (cargandoComprobante) {
+
+                EstilosTarjeta.Tarjeta(
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Text(
+                        text = "¡Pago registrado!",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text(text = "Cargando tu comprobante...")
+                }
+
+                BotonSecundario(
+                    text = "Volver al compromiso",
+                    onClick = onVolver
+                )
+
+            } else if (comprobante != null && mostrarExito) {
 
                 // Pantalla de exito
                 EstilosTarjeta.Tarjeta(
                     color = MaterialTheme.colorScheme.primaryContainer
                 ) {
+                    Text(
+                        text = if (pagoExitoso)
+                            "¡Pago registrado!"
+                        else
+                            "Este compromiso ya fue pagado",
+
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text(
+                        text = "Tu pago simulado fue confirmado correctamente."
+                    )
+
+                    HorizontalDivider()
+
+                    Text(
+                        text = "Comprobante: ${comprobante.numeroComprobante}"
+                    )
+
+                    Text(
+                        text = "Folio único: ${comprobante.folioUnico ?: "No asignado"}"
+                    )
+
+                    val cuotaTexto = if (
+                        comprobante.cuotaPagada != null &&
+                        compromiso.totalCuotas != null
+                    ) {
+                        "${comprobante.cuotaPagada} de ${compromiso.totalCuotas}"
+                    } else {
+                        null
+                    }
+                    if (cuotaTexto != null) {
                         Text(
-                            text = if (pagoExitoso)
-                                "¡Pago registrado!"
-                            else
-                                "Este compromiso ya fue pagado",
-
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold
+                            text = "Cuota pagada: $cuotaTexto"
                         )
+                    }
 
-                        Text(
-                            text = "Tu pago simulado fue confirmado correctamente."
-                        )
+                    Text(
+                        text = "Fecha: ${comprobante.fechaHora}"
+                    )
 
-                        HorizontalDivider()
-
-                        Text(
-                            text = "Comprobante: ${comprobante.numeroComprobante}"
-                        )
-
-                        Text(
-                            text = "Folio único: ${comprobante.folioUnico ?: "No asignado"}"
-                        )
-
-                        val cuotaTexto = if (
-                            comprobante.cuotaPagada != null &&
-                            compromiso.totalCuotas != null
-                        ) {
-                            "${comprobante.cuotaPagada} de ${compromiso.totalCuotas}"
-                        } else {
-                            null
-                        }
-                        if (cuotaTexto != null) {
-                            Text(
-                                text = "Cuota pagada: $cuotaTexto"
+                    Text(
+                        text = "Total pagado: $ ${
+                            formatoPesos.format(
+                                comprobante.montoPagado
                             )
-                        }
+                        }"
+                    )
 
-                        Text(
-                            text = "Fecha: ${comprobante.fechaHora}"
-                        )
-
-                        Text(
-                            text = "Total pagado: $ ${
-                                formatoPesos.format(
-                                    comprobante.montoPagado
-                                )
-                            }"
-                        )
-
-                        Text(
-                            text = "Canal: ${comprobante.canal}"
-                        )
+                    Text(
+                        text = "Canal: ${comprobante.canal}"
+                    )
                 }
 
                 BotonPrimario(
@@ -182,91 +208,91 @@ fun PagoScreen(
                 EstilosTarjeta.Tarjeta(
                     color = MaterialTheme.colorScheme.errorContainer
                 ) {
-                        Text(
-                            text = "No es posible realizar el pago",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Text(
+                        text = "No es posible realizar el pago",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
 
-                        Text(
-                            text = mensajeValidacion
-                        )
+                    Text(
+                        text = mensajeValidacion
+                    )
 
-                        BotonTexto(
-                            text = "Volver al compromiso",
-                            onClick = onVolver
-                        )
+                    BotonTexto(
+                        text = "Volver al compromiso",
+                        onClick = onVolver
+                    )
                 }
 
             } else {
 
                 // Informacion del compromiso
                 EstilosTarjeta.Tarjeta {
-                        Text(
-                            text = compromiso.empresa,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Text(
+                        text = compromiso.empresa,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
 
-                        Text(compromiso.concepto)
+                    Text(compromiso.concepto)
 
-                        HorizontalDivider()
+                    HorizontalDivider()
 
-                        Text("Monto del compromiso")
+                    Text("Monto del compromiso")
 
-                        Text(
-                            text = "$ ${
-                                formatoPesos.format(
-                                    compromiso.monto
-                                )
-                            }"
-                        )
+                    Text(
+                        text = "$ ${
+                            formatoPesos.format(
+                                compromiso.monto
+                            )
+                        }"
+                    )
 
-                        Text(
-                            text = "Recargo: $ ${
-                                formatoPesos.format(
-                                    compromiso.recargoAplicado
-                                )
-                            }"
-                        )
-
-                        HorizontalDivider()
-
-                        val total = compromiso.monto +
+                    Text(
+                        text = "Recargo: $ ${
+                            formatoPesos.format(
                                 compromiso.recargoAplicado
-
-                        Text(
-                            text = "Total a pagar: $ ${
-                                formatoPesos.format(total)
-                            }",
-
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        Text(
-                            text = "Folio: ${compromiso.folio}"
-                        )
-
-                        Text("Medio: Pago simulado")
-
-                        if (compromiso.numeroCuota != null && compromiso.totalCuotas != null) {
-                            Text(
-                                text = "Cuota a pagar: ${compromiso.numeroCuota} de ${compromiso.totalCuotas}"
                             )
-                        }
+                        }"
+                    )
 
-                        if (comprobante != null && !pagoExitoso) {
-                            val ultimaCuota = comprobante.cuotaPagada
-                            Text(
-                                text = if (ultimaCuota != null) {
-                                    "Último pago registrado: cuota $ultimaCuota (${comprobante.fechaHora})"
-                                } else {
-                                    "Último pago registrado: ${comprobante.fechaHora}"
-                                },
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
+                    HorizontalDivider()
+
+                    val total = compromiso.monto +
+                            compromiso.recargoAplicado
+
+                    Text(
+                        text = "Total a pagar: $ ${
+                            formatoPesos.format(total)
+                        }",
+
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+
+                    Text(
+                        text = "Folio: ${compromiso.folio}"
+                    )
+
+                    Text("Medio: Pago simulado")
+
+                    if (compromiso.numeroCuota != null && compromiso.totalCuotas != null) {
+                        Text(
+                            text = "Cuota a pagar: ${compromiso.numeroCuota} de ${compromiso.totalCuotas}"
+                        )
+                    }
+
+                    if (comprobante != null && !pagoExitoso) {
+                        val ultimaCuota = comprobante.cuotaPagada
+                        Text(
+                            text = if (ultimaCuota != null) {
+                                "Último pago registrado: cuota $ultimaCuota (${comprobante.fechaHora})"
+                            } else {
+                                "Último pago registrado: ${comprobante.fechaHora}"
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
 
                 Text(
@@ -283,23 +309,20 @@ fun PagoScreen(
                     )
                 }
 
-                // Confirmar el pago
+                // Confirmar el pago (sin bloquear la pantalla)
                 BotonPrimario(
-                    text = "Confirmar pago simulado",
+                    text = if (pagando) "Procesando pago..." else "Confirmar pago simulado",
+                    enabled = !pagando,
                     onClick = {
-                        val resultado =
-                            pagosViewModel.pagarCompromiso(
-                                compromiso.id
-                            )
-
-                        if (resultado == null) {
-
-                            pagoExitoso = true
-                            mensajeError = null
-
-                        } else {
-
-                            mensajeError = resultado
+                        pagando = true
+                        mensajeError = null
+                        pagosViewModel.pagar(compromiso.id) { error ->
+                            pagando = false
+                            if (error == null) {
+                                pagoExitoso = true
+                            } else {
+                                mensajeError = error
+                            }
                         }
                     }
                 )

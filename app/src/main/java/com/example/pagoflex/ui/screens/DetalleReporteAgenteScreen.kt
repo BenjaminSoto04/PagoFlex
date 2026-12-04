@@ -58,11 +58,15 @@ fun DetalleReporteAgenteScreen(
     val reporte by vm.reporteActual.collectAsStateWithLifecycle()
     val mensajes by vm.mensajes.collectAsStateWithLifecycle()
     val nombresUsuarios by vm.nombresUsuarios.collectAsStateWithLifecycle()
+    val errorReporte by vm.error.collectAsStateWithLifecycle()
 
     var texto by remember { mutableStateOf("") }
     var errorEnvio by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(reporteId) { vm.abrirReporte(reporteId) }
+    LaunchedEffect(reporteId) {
+        vm.limpiarError()
+        vm.abrirReporte(reporteId)
+    }
 
     val actual = reporte
     val estaFinalizado = actual?.estado.equals("FINALIZADO", ignoreCase = true)
@@ -155,7 +159,13 @@ fun DetalleReporteAgenteScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-
+        errorReporte?.let { mensajeError ->
+            Text(
+                text = mensajeError,
+                color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall
+            )
+        }
         HorizontalDivider()
 
         LazyColumn(

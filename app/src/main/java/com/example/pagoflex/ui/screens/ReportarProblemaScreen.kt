@@ -52,6 +52,7 @@ fun ReportarProblemaScreen(
     val errorCompromiso by vm.errorCompromiso.collectAsStateWithLifecycle()
     val errorDescripcion by vm.errorDescripcion.collectAsStateWithLifecycle()
     val errorGeneral by vm.errorGeneral.collectAsStateWithLifecycle()
+    val enviando by vm.enviando.collectAsStateWithLifecycle()
 
     val todosLosCompromisos by pagosViewModel.compromisos.collectAsStateWithLifecycle()
     val misCompromisos = remember(todosLosCompromisos, currentUserId) {
@@ -152,7 +153,8 @@ fun ReportarProblemaScreen(
         EstiloCampo.MensajeError(errorGeneral)
 
         BotonPrimario(
-            text = stringResource(R.string.enviar_reporte),
+            text = if (enviando) "Enviando..." else stringResource(R.string.enviar_reporte),
+            enabled = !enviando,
             onClick = {
                 vm.validarYEnviar(tipoProblema, compromiso, descripcion, currentUserId)
             }

@@ -39,6 +39,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val _conversaciones = MutableStateFlow<List<ConversacionEntity>>(emptyList())
     val conversaciones: StateFlow<List<ConversacionEntity>> = _conversaciones.asStateFlow()
 
+    /** Error de la ultima operacion (enviar, crear, finalizar), para mostrarlo en pantalla. */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+
     private val fmt = DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm")
 
     private var usuarioConvJob: Job? = null
@@ -46,6 +50,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private var mensajesJob: Job? = null
     private var bandejaConvsJob: Job? = null
     private var usuariosMapJob: Job? = null
+
+    private fun ahora(): String = LocalDateTime.now().format(fmt)
+
+    fun limpiarError() { _error.value = null }
 
     fun initUsuario(userId: Long) {
         usuarioConvJob?.cancel()
@@ -77,34 +85,35 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     fun enviarUsuario(userId: Long, texto: String) {
         if (texto.isBlank()) return
+        _error.value = null
         viewModelScope.launch {
             val actual = repo.getConversacionByUsuario(userId)
             if (actual != null && actual.estado.equals("FINALIZADO", ignoreCase = true)) {
                 return@launch
             }
 
-            var id = actual?.id ?: _conversacionId.value
-            if (id == null) {
-                id = repo.getOrCreateConversacion(userId, LocalDateTime.now().format(fmt))
-                _conversacionId.value = id
-                observarMensajes(id)
+            val convId: Long = actual?.id ?: _conversacionId.value ?: run {
+                val creada = repo.getOrCreateConversacion(userId, ahora())
+                val nuevoId = creada.getOrNull()
+                if (nuevoId == null) {
+                    _error.value = creada.exceptionOrNull()?.message
+                        ?: "No pudimos iniciar la conversación. Inténtalo nuevamente."
+                    return@launch
+                }
+                _conversacionId.value = nuevoId
+                observarMensajes(nuevoId)
+                nuevoId
             }
 
+            // El servidor agrega solo el aviso del sistema tras el primer mensaje del usuario.
             repo.enviarMensaje(
-                convId = id,
+                convId = convId,
                 remitenteId = userId,
                 rol = "USUARIO",
                 contenido = texto.trim(),
-                fecha = LocalDateTime.now().format(fmt)
-            )
-            if (repo.countSistema(id) == 0) {
-                repo.enviarMensaje(
-                    convId = id,
-                    remitenteId = 0L,
-                    rol = "SISTEMA",
-                    contenido = "Los agentes están ocupados en este momento. Por favor, espera en línea y un agente se comunicará contigo.",
-                    fecha = LocalDateTime.now().format(fmt)
-                )
+                fecha = ahora()
+            ).onFailure {
+                _error.value = it.message ?: "No pudimos enviar el mensaje. Inténtalo nuevamente."
             }
         }
     }
@@ -148,25 +157,34 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun responderAgente(agenteId: Long, texto: String) {
         val id = _conversacionId.value ?: return
         if (texto.isBlank()) return
+        _error.value = null
         viewModelScope.launch {
             val conv = repo.getConversacionById(id)
-            if (conv == null || conv.estado.equals("FINALIZADO", ignoreCase = true)) {
+            if (conv == null) {
+                _error.value = "No pudimos verificar la conversación. Revisa tu conexión e inténtalo nuevamente."
                 return@launch
             }
+            if (conv.estado.equals("FINALIZADO", ignoreCase = true)) return@launch
+
             repo.enviarMensaje(
                 convId = id,
                 remitenteId = agenteId,
                 rol = "AGENTE",
                 contenido = texto.trim(),
-                fecha = LocalDateTime.now().format(fmt)
-            )
+                fecha = ahora()
+            ).onFailure {
+                _error.value = it.message ?: "No pudimos enviar el mensaje. Inténtalo nuevamente."
+            }
         }
     }
 
     fun finalizarConversacion(convId: Long? = _conversacionId.value) {
         val id = convId ?: return
+        _error.value = null
         viewModelScope.launch {
-            repo.cambiarEstadoConversacion(id, "FINALIZADO")
+            repo.cambiarEstadoConversacion(id, "FINALIZADO").onFailure {
+                _error.value = it.message ?: "No pudimos finalizar la conversación. Inténtalo nuevamente."
+            }
         }
     }
 
@@ -176,14 +194,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun iniciarNuevaConversacion(userId: Long) {
         if (userId <= 0) return
+        _error.value = null
         viewModelScope.launch {
             // Evita crear varias conversaciones si el usuario toca el boton
-            // mas de una vez antes de que Room notifique el cambio.
+            // mas de una vez antes de que llegue la actualizacion.
             val actual = repo.getConversacionByUsuario(userId)
             if (actual != null && !actual.estado.equals("FINALIZADO", ignoreCase = true)) {
                 return@launch
             }
-            repo.crearNuevaConversacion(userId, LocalDateTime.now().format(fmt))
+            repo.crearNuevaConversacion(userId, ahora()).onFailure {
+                _error.value = it.message ?: "No pudimos iniciar la conversación. Inténtalo nuevamente."
+            }
         }
     }
 }
