@@ -1,10 +1,16 @@
 package com.example.pagoflex.data.repository
 
-import com.example.pagoflex.data.local.AppDatabase
-import com.example.pagoflex.data.local.entity.ReporteEntity
-import com.example.pagoflex.data.local.entity.ReporteMensajeEntity
+import com.example.pagoflex.data.remote.RetrofitClient
+import com.example.pagoflex.data.remote.Sondeo
+import com.example.pagoflex.data.remote.api.ReporteApi
+import com.example.pagoflex.data.remote.dto.EstadoRequest
+import com.example.pagoflex.data.remote.dto.ReporteDto
+import com.example.pagoflex.data.remote.dto.ReporteMensajeDto
+import com.example.pagoflex.data.remote.dto.ReporteMensajeRequest
+import com.example.pagoflex.data.remote.dto.ReporteRegistroRequest
+import com.example.pagoflex.data.remote.llamarApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 
 data class Reporte(
     val id: Long = 0,
@@ -26,12 +32,13 @@ data class ReporteMensaje(
 )
 
 interface ReporteRepository {
-    suspend fun insert(reporte: Reporte): Long
+    /** Devuelve el id del reporte creado. El servidor agrega la descripcion como primer mensaje. */
+    suspend fun insert(reporte: Reporte): Result<Long>
     fun getAll(): Flow<List<Reporte>>
     fun getByUsuario(idUsuario: Long): Flow<List<Reporte>>
     fun observeById(id: Long): Flow<Reporte?>
     suspend fun getById(id: Long): Reporte?
-    suspend fun actualizarEstado(id: Long, estado: String)
+    suspend fun actualizarEstado(id: Long, estado: String): Result<Unit>
     fun getMensajes(idReporte: Long): Flow<List<ReporteMensaje>>
     suspend fun enviarMensaje(
         idReporte: Long,
@@ -39,73 +46,75 @@ interface ReporteRepository {
         rolRemitente: String,
         contenido: String,
         fechaHora: String
-    )
+    ): Result<Unit>
 }
 
-class ReporteRepositoryImpl(private val db: AppDatabase) : ReporteRepository {
+private const val INTERVALO_REPORTES_MS = 5_000L
 
-    private fun toModel(e: ReporteEntity) = Reporte(
-        id = e.id,
-        tipo = e.tipo,
-        compromiso = e.compromiso,
-        descripcion = e.descripcion,
-        fecha = e.fecha,
-        idUsuario = e.idUsuario,
-        estado = e.estado
-    )
+private fun ReporteDto.aModelo() = Reporte(
+    id = id,
+    tipo = tipo,
+    compromiso = compromiso,
+    descripcion = descripcion,
+    fecha = fecha,
+    idUsuario = idUsuario,
+    estado = estado ?: "PENDIENTE"
+)
 
-    private fun toModel(e: ReporteMensajeEntity) = ReporteMensaje(
-        id = e.id,
-        idReporte = e.idReporte,
-        idRemitente = e.idRemitente,
-        rolRemitente = e.rolRemitente,
-        contenido = e.contenido,
-        fechaHora = e.fechaHora
-    )
+private fun ReporteMensajeDto.aModelo() = ReporteMensaje(
+    id = id,
+    idReporte = idReporte,
+    idRemitente = idRemitente,
+    rolRemitente = rolRemitente,
+    contenido = contenido,
+    fechaHora = fechaHora
+)
 
-    override suspend fun insert(reporte: Reporte): Long {
-        val id = db.reporteDao().insert(
-            ReporteEntity(
-                id = reporte.id,
+class ReporteRepositoryImpl(
+    private val api: ReporteApi = RetrofitClient.reportes
+) : ReporteRepository {
+
+    override suspend fun insert(reporte: Reporte): Result<Long> = llamarApi {
+        val creado = api.crear(
+            ReporteRegistroRequest(
                 tipo = reporte.tipo,
                 compromiso = reporte.compromiso,
                 descripcion = reporte.descripcion,
                 fecha = reporte.fecha,
-                idUsuario = reporte.idUsuario,
-                estado = reporte.estado
+                idUsuario = reporte.idUsuario
             )
         )
-        // La descripcion inicial forma parte del hilo del reporte.
-        db.reporteDao().insertMensaje(
-            ReporteMensajeEntity(
-                idReporte = id,
-                idRemitente = reporte.idUsuario,
-                rolRemitente = "USUARIO",
-                contenido = reporte.descripcion,
-                fechaHora = reporte.fecha
-            )
-        )
-        return id
+        Sondeo.notificarCambio()
+        creado.id
     }
 
     override fun getAll(): Flow<List<Reporte>> =
-        db.reporteDao().getAll().map { list -> list.map(::toModel) }
+        Sondeo.observar(INTERVALO_REPORTES_MS) { api.listar().map { it.aModelo() } }
 
     override fun getByUsuario(idUsuario: Long): Flow<List<Reporte>> =
-        db.reporteDao().getByUsuario(idUsuario).map { list -> list.map(::toModel) }
+        Sondeo.observar(INTERVALO_REPORTES_MS) { api.porUsuario(idUsuario).map { it.aModelo() } }
 
     override fun observeById(id: Long): Flow<Reporte?> =
-        db.reporteDao().observeById(id).map { it?.let(::toModel) }
+        Sondeo.observar(INTERVALO_REPORTES_MS) { api.obtener(id).aModelo() }
 
+    // Devuelve null si el reporte no existe o no hay conexion.
     override suspend fun getById(id: Long): Reporte? =
-        db.reporteDao().getById(id)?.let(::toModel)
+        try {
+            api.obtener(id).aModelo()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
 
-    override suspend fun actualizarEstado(id: Long, estado: String) {
-        db.reporteDao().updateEstado(id, estado)
-    }
+    override suspend fun actualizarEstado(id: Long, estado: String): Result<Unit> =
+        llamarApi(mapOf(404 to "Reporte no encontrado")) {
+            api.actualizarEstado(id, EstadoRequest(estado))
+            Sondeo.notificarCambio()
+        }
 
     override fun getMensajes(idReporte: Long): Flow<List<ReporteMensaje>> =
-        db.reporteDao().getMensajes(idReporte).map { list -> list.map(::toModel) }
+        Sondeo.observar(INTERVALO_REPORTES_MS) { api.mensajes(idReporte).map { it.aModelo() } }
 
     override suspend fun enviarMensaje(
         idReporte: Long,
@@ -113,15 +122,11 @@ class ReporteRepositoryImpl(private val db: AppDatabase) : ReporteRepository {
         rolRemitente: String,
         contenido: String,
         fechaHora: String
-    ) {
-        db.reporteDao().insertMensaje(
-            ReporteMensajeEntity(
-                idReporte = idReporte,
-                idRemitente = idRemitente,
-                rolRemitente = rolRemitente,
-                contenido = contenido,
-                fechaHora = fechaHora
-            )
+    ): Result<Unit> = llamarApi(mapOf(404 to "Reporte no encontrado")) {
+        api.enviarMensaje(
+            idReporte,
+            ReporteMensajeRequest(idRemitente, rolRemitente, contenido, fechaHora)
         )
+        Sondeo.notificarCambio()
     }
 }

@@ -3,49 +3,44 @@ package com.example.pagoflex.viewmodel
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.pagoflex.data.local.entity.CompromisoEntity
 import com.example.pagoflex.data.repository.CompromisoRepository
+import com.example.pagoflex.data.repository.EmpresaRepository
 import com.example.pagoflex.data.repository.PagoRepository
 import com.example.pagoflex.data.repository.RepositoryProvider
 import com.example.pagoflex.data.session.SessionManager
 import com.example.pagoflex.model.Compromiso
 import com.example.pagoflex.model.EstadoCompromiso
 import com.example.pagoflex.model.Pago
-import com.example.pagoflex.util.FolioGenerator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
-import kotlinx.coroutines.flow.first
 
 class PagosViewModel(application: Application) : AndroidViewModel(application) {
 
     private val compromisoRepo: CompromisoRepository = RepositoryProvider.compromisos(application)
     private val pagoRepo: PagoRepository = RepositoryProvider.pagos(application)
+    private val empresaRepo: EmpresaRepository = RepositoryProvider.empresas(application)
 
     private val formatoFecha = DateTimeFormatter.ofPattern("dd-MM-uuuu")
     private val formatoFechaHora = DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm")
-
-    private val recargosEmpresas = mapOf(
-        3L to 12000,
-        5L to 0,
-        6L to 2000,
-        8L to 7500,
-        1009L to 9000,
-        1010L to 6000,
-        1011L to 4000
-    )
 
     private val _compromisos = MutableStateFlow<List<Compromiso>>(emptyList())
     val compromisos: StateFlow<List<Compromiso>> = _compromisos.asStateFlow()
 
     private val _pagos = MutableStateFlow<List<Pago>>(emptyList())
     val pagos: StateFlow<List<Pago>> = _pagos.asStateFlow()
+
+    /** Error de las operaciones del ejecutivo (crear, modificar, anular). */
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
 
     init {
         viewModelScope.launch {
@@ -67,11 +62,14 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
         return SessionManager.userId(getApplication())
     }
 
-    private fun actualizarVencimiento(compromiso: Compromiso): Compromiso {
+    /** El recargo al vencer es el que tiene configurado la empresa en el servidor. */
+    private suspend fun actualizarVencimiento(compromiso: Compromiso): Compromiso {
         if (compromiso.estado != EstadoCompromiso.PENDIENTE) return compromiso
-        val vencimiento = LocalDate.parse(compromiso.fechaVencimiento, formatoFecha)
+        val vencimiento = runCatching {
+            LocalDate.parse(compromiso.fechaVencimiento, formatoFecha)
+        }.getOrNull() ?: return compromiso
         if (vencimiento.isBefore(LocalDate.now())) {
-            val recargo = recargosEmpresas[compromiso.idEmpresa] ?: 0
+            val recargo = empresaRepo.getById(compromiso.idEmpresa)?.recargo ?: 0
             return compromiso.copy(estado = EstadoCompromiso.VENCIDO, recargoAplicado = recargo)
         }
         return compromiso
@@ -83,12 +81,12 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun refrescarVencimientosInternal() {
         val userId = currentUserId()
+        if (userId <= 0) return
 
-        //Consultar directamente los compromisos del usuario actual.
         val list = compromisoRepo.getByUsuario(userId).first()
 
         list.forEach { compromiso ->
-            if (compromiso.estado == EstadoCompromiso.PENDIENTE){
+            if (compromiso.estado == EstadoCompromiso.PENDIENTE) {
                 val updated = actualizarVencimiento(compromiso)
 
                 if (
@@ -134,7 +132,7 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Reglas de pago evaluadas contra una foto consistente de Room: un pago por
+     * Reglas de pago evaluadas contra una foto consistente de los datos: un pago por
      * cuota y primero el compromiso activo mas antiguo de la misma empresa.
      */
     private fun validarPagoInterno(
@@ -174,104 +172,56 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Fecha de la siguiente cuota. Mantiene el dia de vencimiento original y,
-     * si quedo en el pasado, avanza hasta el primer mes futuro.
+     * El servidor asigna el folio unico al registrar el pago, asi que ya no hay
+     * nada que generar al abrir el detalle. Se mantiene por compatibilidad.
      */
-    private fun calcularSiguienteVencimiento(fechaActual: LocalDate): LocalDate {
-        var siguiente = fechaActual.plusMonths(1)
-        val hoy = LocalDate.now()
-        while (siguiente.isBefore(hoy)) {
-            siguiente = siguiente.plusMonths(1)
-        }
-        return siguiente
-    }
+    fun asegurarFolioCompromiso(id: Long) = Unit
 
     /**
-     * Genera y persiste el folio unico del compromiso cuando el usuario abre su
-     * detalle. Si ya existe, no se modifica.
+     * Registra el pago del compromiso sin bloquear la pantalla.
+     * [onResultado] recibe null si todo salio bien, o el mensaje de error.
      */
-    fun asegurarFolioCompromiso(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val compromiso = compromisoRepo.getById(id) ?: return@launch
-            if (compromiso.idUsuario != currentUserId()) return@launch
-            val folioCompromiso = compromiso.folioUnico
-            if (folioCompromiso.isNullOrBlank()) {
-                compromisoRepo.update(compromiso.copy(folioUnico = FolioGenerator.generar()))
-            }
-            _pagos.value
-                .filter { it.idCompromiso == id && it.folioUnico.isNullOrBlank() }
-                .forEach { pago ->
-                    pagoRepo.update(pago.copy(folioUnico = FolioGenerator.generar()))
-                }
-        }
+    fun pagar(id: Long, onResultado: (String?) -> Unit) {
+        viewModelScope.launch { onResultado(pagarInterno(id)) }
     }
 
-    fun pagarCompromiso(id: Long): String? = runBlocking(Dispatchers.IO) {
+    @Deprecated("Bloquea la pantalla durante la llamada de red; usa pagar(id) { error -> }.")
+    fun pagarCompromiso(id: Long): String? = runBlocking(Dispatchers.IO) { pagarInterno(id) }
+
+    private suspend fun pagarInterno(id: Long): String? {
         refrescarVencimientosInternal()
 
         val userId = currentUserId()
         val compromisosUsuario = compromisoRepo.getByUsuario(userId).first()
         val compromiso = compromisosUsuario.find { it.id == id }
-            ?: return@runBlocking "Compromiso no encontrado"
+            ?: return "Compromiso no encontrado"
 
-        val pagosActuales = pagoRepo.getAllSync()
-        val error = validarPagoInterno(compromiso, compromisosUsuario, pagosActuales)
-        if (error != null) return@runBlocking error
+        val pagosActuales = try {
+            pagoRepo.getAllSync()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return e.message ?: "No pudimos consultar tus pagos. Inténtalo nuevamente."
+        }
 
-        val siguienteId = (pagosActuales.maxOfOrNull { it.id } ?: 0L) + 1L
-        val siguienteFolio = (pagosActuales.maxOfOrNull {
-            it.numeroComprobante.removePrefix("CPR-").toLongOrNull() ?: 0L
-        } ?: 0L) + 1L
-        val numeroComprobante = "CPR-${siguienteFolio.toString().padStart(6, '0')}"
+        validarPagoInterno(compromiso, compromisosUsuario, pagosActuales)?.let { return it }
 
-        val folioUnicoPago = FolioGenerator.generar()
-        val folioUnicoCompromiso = compromiso.folioUnico
-            ?.takeIf { it.isNotBlank() }
-            ?: FolioGenerator.generar()
-
-        val cuotaActual = compromiso.numeroCuota
-        val totalCuotas = compromiso.totalCuotas
-        val tieneSiguienteCuota = cuotaActual != null &&
-                totalCuotas != null &&
-                cuotaActual < totalCuotas
-
+        // El servidor asigna ID, comprobante y folio, marca la cuota como PAGADO y
+        // crea la cuota siguiente cuando quedan cuotas por delante.
         val nuevoPago = Pago(
-            id = siguienteId,
-            numeroComprobante = numeroComprobante,
+            id = 0L,
+            numeroComprobante = "",
             idCompromiso = compromiso.id,
             fechaHora = LocalDateTime.now().format(formatoFechaHora),
             montoPagado = obtenerTotalCompromiso(compromiso),
             canal = "App",
             medioPago = "Pago simulado",
-            folioUnico = folioUnicoPago,
-            cuotaPagada = cuotaActual,
+            folioUnico = null,
+            cuotaPagada = compromiso.numeroCuota,
             fechaVencimientoCuota = compromiso.fechaVencimiento
         )
-        pagoRepo.insert(nuevoPago)
-
-        // La cuota pagada queda siempre en PAGADO para que aparezca en el
-        // filtro "Pagados". La actualizacion se hace directo en Room y se
-        // espera antes de continuar, de modo que el Flow reactivo de los
-        // ViewModels (usuario y ejecutivo) refleje el cambio de inmediato.
-        compromisoRepo.marcarPagado(compromiso.id, folioUnicoCompromiso)
-
-        if (tieneSiguienteCuota) {
-            val fechaSiguiente = calcularSiguienteVencimiento(
-                LocalDate.parse(compromiso.fechaVencimiento, formatoFecha)
-            )
-            compromisoRepo.insert(
-                compromiso.copy(
-                    id = compromisoRepo.nextId(),
-                    numeroCuota = cuotaActual + 1,
-                    fechaVencimiento = fechaSiguiente.format(formatoFecha),
-                    estado = EstadoCompromiso.PENDIENTE,
-                    recargoAplicado = 0,
-                    motivoAnulacion = null,
-                    folioUnico = FolioGenerator.generar()
-                )
-            )
-        }
-        null
+        return pagoRepo.insert(nuevoPago).exceptionOrNull()
+            ?.let { it.message ?: "No pudimos registrar el pago. Inténtalo nuevamente." }
     }
 
     fun obtenerHistorial(): List<Pago> {
@@ -286,14 +236,22 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
 
     // Executive helpers
     fun crearCompromiso(compromiso: Compromiso) {
-        viewModelScope.launch(Dispatchers.IO) { compromisoRepo.insert(compromiso) }
+        viewModelScope.launch(Dispatchers.IO) {
+            compromisoRepo.insert(compromiso).onFailure { _error.value = it.message }
+        }
     }
 
     fun modificarCompromiso(compromiso: Compromiso) {
-        viewModelScope.launch(Dispatchers.IO) { compromisoRepo.update(compromiso) }
+        viewModelScope.launch(Dispatchers.IO) {
+            compromisoRepo.update(compromiso).onFailure { _error.value = it.message }
+        }
     }
 
     fun anularCompromiso(id: Long) {
-        viewModelScope.launch(Dispatchers.IO) { compromisoRepo.anular(id) }
+        viewModelScope.launch(Dispatchers.IO) {
+            compromisoRepo.anular(id).onFailure { _error.value = it.message }
+        }
     }
+
+    fun limpiarError() { _error.value = null }
 }
