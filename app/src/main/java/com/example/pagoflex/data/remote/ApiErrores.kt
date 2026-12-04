@@ -4,6 +4,7 @@ import com.google.gson.JsonParser
 import retrofit2.HttpException
 import retrofit2.Response
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 
 /** Lanza HttpException si la respuesta no fue 2xx (para endpoints sin cuerpo, como 204). */
 fun Response<Unit>.exigirExito() {
@@ -40,4 +41,16 @@ private fun mensajeDelCuerpo(e: HttpException): String? = try {
     listOfNotNull(base, detalle).joinToString(": ").ifBlank { null }
 } catch (_: Exception) {
     null
+}
+
+/** Ejecuta una llamada a la API y devuelve Result con el error ya traducido. */
+suspend fun <T> llamarApi(
+    sobrescribir: Map<Int, String> = emptyMap(),
+    bloque: suspend () -> T
+): Result<T> = try {
+    Result.success(bloque())
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    Result.failure(traducirError(e, sobrescribir))
 }
