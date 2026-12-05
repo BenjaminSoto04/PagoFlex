@@ -13,4 +13,9 @@ object ApiConfig {
 
     val BASE_URL: String =
         "http://${if (USAR_EMULADOR) HOST_EMULADOR else HOST_CELULAR}:$PUERTO_GATEWAY/"
+
+    /*
+    public const val BASE_URL = ""
+
+     */
 }

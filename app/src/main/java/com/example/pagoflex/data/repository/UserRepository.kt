@@ -18,8 +18,8 @@ import com.example.pagoflex.data.remote.traducirError
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.onStart
 import com.example.pagoflex.data.remote.dto.VerificarRespuestaRequest
+import com.example.pagoflex.data.remote.conSondeo
 
 interface UserRepository {
     companion object {
@@ -148,7 +148,7 @@ class UserRepositoryImpl(
         }
 
     override fun getAll(): Flow<List<UserEntity>> =
-        UsuariosCache.lista.onStart { refrescarLista() }
+        UsuariosCache.lista.conSondeo(15_000L) { refrescarLista() }
 
     override suspend fun updateProfile(user: UserEntity): Result<Unit> = llamar {
         api.actualizarPerfil(

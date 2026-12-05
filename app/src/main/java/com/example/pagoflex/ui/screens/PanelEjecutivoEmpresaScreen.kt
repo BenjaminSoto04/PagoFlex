@@ -189,7 +189,7 @@ fun PanelEjecutivoEmpresaScreen(
                             text = if (nombreEmpresa != null) {
                                 "Compromisos registrados para $nombreEmpresa"
                             } else {
-                                "Compromisos registrados en la base local"
+                                "Compromisos registrados en PagoFlex"
                             },
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             fontSize = 14.sp
@@ -339,7 +339,7 @@ fun PanelEjecutivoEmpresaScreen(
                 item {
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Información obtenida de la base de datos local de PagoFlex.",
+                        text = "Información obtenida del servidor de PagoFlex.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontSize = 12.sp
                     )

@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 
 /**
  * Datos compartidos por las pantallas del rol ejecutivo: panel de la empresa,
@@ -68,22 +69,29 @@ class EjecutivoViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         val userId = SessionManager.userId(application)
-        viewModelScope.launch {
-            _usuarioActual.value = userRepo.getById(userId)
 
-            // El resumen se deriva de los mismos Flows reactivos de Room que
-            // alimentan las listas. Cuando el usuario registra un pago, Room
-            // invalida la consulta y el panel ejecutivo se actualiza al
-            // instante, sin necesidad de pulsar "Actualizar informacion".
-            combine(repo.getAll(), pagoRepo.getAll()) { compromisos, pagos ->
-                compromisos to pagos
-            }.collect { (compromisos, pagos) ->
+        // getById devuelve null si no hay conexion: se reintenta hasta obtener al ejecutivo.
+        viewModelScope.launch {
+            var usuario = userRepo.getById(userId)
+            while (usuario == null && userId > 0) {
+                delay(3_000)
+                usuario = userRepo.getById(userId)
+            }
+            _usuarioActual.value = usuario
+        }
+
+        // El resumen se deriva de los datos del servidor y se recalcula cuando cambia
+        // cualquiera de ellos, incluido el usuario (que puede llegar mas tarde).
+        viewModelScope.launch {
+            combine(repo.getAll(), pagoRepo.getAll(), _usuarioActual) { compromisos, pagos, usuario ->
+                Triple(compromisos, pagos, usuario)
+            }.collect { (compromisos, pagos, usuario) ->
                 _compromisos.value = compromisos
                 _pagos.value = pagos
                 _resumen.value = calcularResumen(
                     compromisos = compromisos,
                     pagos = pagos,
-                    empresaId = _usuarioActual.value?.empresaId
+                    empresaId = usuario?.empresaId
                 )
             }
         }
