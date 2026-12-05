@@ -1,11 +1,8 @@
 package com.example.pagoflex.data.local.entity
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-
-@Entity(tableName = "mensajes")
+/** Modelo de mensaje del chat. Los datos vienen del servidor. */
 data class MensajeEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val id: Long = 0,
     val idConversacion: Long,
     val idRemitente: Long,
     val rolRemitente: String,

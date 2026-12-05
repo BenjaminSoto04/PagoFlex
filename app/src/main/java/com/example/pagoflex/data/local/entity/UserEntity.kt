@@ -1,8 +1,5 @@
 package com.example.pagoflex.data.local.entity
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-
 object PreguntasSeguridad {
     const val PREGUNTA_DEFAULT = "¿Cuál es el nombre de tu primera mascota?"
     const val RESPUESTA_DEFAULT = "perro"
@@ -20,9 +17,9 @@ object PreguntasSeguridad {
     }
 }
 
-@Entity(tableName = "usuarios")
+/** Modelo de usuario. Los datos vienen del servidor (ya no es una tabla Room). */
 data class UserEntity(
-    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val id: Long = 0,
     val codigo: String? = null,
     val nombre: String,
     val rut: String? = null,

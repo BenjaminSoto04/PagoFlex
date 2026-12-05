@@ -74,6 +74,10 @@ fun AppNavegacion() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    // ON_RESUME no se dispara al navegar desde el login: se marcan los vencidos apenas hay sesion.
+    LaunchedEffect(currentUser?.id) {
+        if (currentUser != null) pagosViewModel.refrescarVencimientos()
+    }
 
     Box(Modifier.fillMaxSize().safeDrawingPadding()) {
         NavHost(

@@ -1,11 +1,8 @@
 package com.example.pagoflex.data.local.entity
 
-import androidx.room.Entity
-import androidx.room.PrimaryKey
-
-@Entity(tableName = "empresas")
+/** Modelo de empresa. Los datos vienen del servidor. */
 data class EmpresaEntity(
-    @PrimaryKey val id: Long,
+    val id: Long,
     val codigo: String,
     val razonSocial: String,
     val nombreFantasia: String,

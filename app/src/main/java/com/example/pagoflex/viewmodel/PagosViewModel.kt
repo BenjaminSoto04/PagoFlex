@@ -22,6 +22,8 @@ import kotlinx.coroutines.runBlocking
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 
 class PagosViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -32,27 +34,18 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
     private val formatoFecha = DateTimeFormatter.ofPattern("dd-MM-uuuu")
     private val formatoFechaHora = DateTimeFormatter.ofPattern("dd-MM-uuuu HH:mm")
 
-    private val _compromisos = MutableStateFlow<List<Compromiso>>(emptyList())
-    val compromisos: StateFlow<List<Compromiso>> = _compromisos.asStateFlow()
+    // Solo consultan al servidor mientras alguna pantalla las observa (y la app esta visible).
+    val compromisos: StateFlow<List<Compromiso>> = compromisoRepo.getAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _pagos = MutableStateFlow<List<Pago>>(emptyList())
-    val pagos: StateFlow<List<Pago>> = _pagos.asStateFlow()
+    val pagos: StateFlow<List<Pago>> = pagoRepo.getAll()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** Error de las operaciones del ejecutivo (crear, modificar, anular). */
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error.asStateFlow()
 
     init {
-        viewModelScope.launch {
-            compromisoRepo.getAll().collect { list ->
-                _compromisos.value = list
-            }
-        }
-        viewModelScope.launch {
-            pagoRepo.getAll().collect { list ->
-                _pagos.value = list
-            }
-        }
         viewModelScope.launch(Dispatchers.IO) {
             refrescarVencimientosInternal()
         }
@@ -100,7 +93,7 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun obtenerCompromisos(): List<Compromiso> =
-        _compromisos.value.filter { it.idUsuario == currentUserId() }
+        compromisos.value.filter { it.idUsuario == currentUserId() }
 
     fun filtrarCompromisos(estado: EstadoCompromiso): List<Compromiso> =
         obtenerCompromisos().filter { it.estado == estado }
@@ -127,7 +120,7 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
         return validarPagoInterno(
             actual = actual,
             compromisosUsuario = obtenerCompromisos(),
-            pagos = _pagos.value
+            pagos = pagos.value
         )
     }
 
@@ -226,7 +219,7 @@ class PagosViewModel(application: Application) : AndroidViewModel(application) {
 
     fun obtenerHistorial(): List<Pago> {
         val idsCompromisos = obtenerCompromisos().map { it.id }.toSet()
-        return _pagos.value.filter { it.idCompromiso in idsCompromisos }
+        return pagos.value.filter { it.idCompromiso in idsCompromisos }
     }
 
     fun obtenerComprobante(idCompromiso: Long): Pago? =
